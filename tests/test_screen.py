@@ -1,109 +1,106 @@
 import json
 import unittest
-from dataclasses import replace
+import sqlite3
 from pathlib import Path
-from threading import Thread
-from urllib.request import Request, urlopen
-from urllib.error import HTTPError
-from http.server import ThreadingHTTPServer
-
-from quantbridge.feed import sample
 from quantbridge.screen import screen
-from quantbridge.__main__ import Handler
-
-
-def symbol(result, name):
-    return next(row for row in result["rows"] if row["symbol"] == name)
+from quantbridge.fixtures import fixture, database, CODES
+from quantbridge.security_screen import reader
+from quantbridge.decision_brief import summarize_snapshot, screen_value
+from quantbridge.replay import replay
 
 
 class ScreenTests(unittest.TestCase):
-    def test_partition_and_causes(self):
-        r = screen({})
-        self.assertEqual(r["counts"], {"match": 3, "miss": 6, "unknown": 3})
-        for name, reason in [
-            ("ELMR", "gap_in_session"),
-            ("JUNO", "incomplete_history"),
-            ("LUMA", "missing_current_bar"),
-        ]:
-            item = symbol(r, name)
-            self.assertEqual(item["issues"], [reason])
-            self.assertIsNone(item["rvol"])
+    def test_rolling_window(self):
+        row = next(r for r in screen({})["items"] if r["name"] == "AURX")
+        check = row["checks"][1]
+        self.assertEqual(check["volume_shares"], 110700)
+        self.assertEqual(check["mean_volume_shares"], 68640)
+        self.assertAlmostEqual(check["actual"], 100 * 110700 / 68640)
 
-    def test_unit_invariance(self):
-        feed = [replace(b, volume=b.shares, unit="shares") for b in sample()]
-        self.assertEqual(screen({}, feed), screen({}))
+    def test_partial_truth(self):
+        a = replay(24)["variants"]
 
-    def test_same_time_only(self):
-        row = symbol(screen({"slot": 3, "detail": True}), "AURX")
-        totals = [
-            sum(
-                b.shares
-                for b in sample()
-                if b.symbol == "AURX" and b.slot <= 3 and b.day == d
+        def status(key, name):
+            return next(r["status"] for r in a[key]["rows"] if r["symbol"] == name)
+
+        self.assertEqual(status("all-1", "JUNO"), "unknown")
+        self.assertEqual(status("any-1", "JUNO"), "match")
+        self.assertEqual(status("any-1", "LUMA"), "unknown")
+        self.assertGreater(screen({"slot": 1})["not_matched"], 0)
+        self.assertEqual(screen({"slot": 2})["conditions"][1]["covered"], 0)
+
+    def test_gap_leaves_window(self):
+        for i, available in [(14, False), (15, True)]:
+            rows = replay(i)["variants"]["all-1"]["rows"]
+            self.assertEqual(
+                next(r for r in rows if r["symbol"] == "ELMR")["rvol"] is not None,
+                available,
             )
-            for d in range(-5, 0)
-        ]
-        self.assertEqual(row["evidence"]["prior_shares"], totals)
 
-    def test_no_lookahead(self):
-        feed = [b for b in sample() if b.day < 0 or b.slot <= 9]
-        self.assertEqual(screen({"slot": 9}, feed), screen({"slot": 9}))
+    def test_local_readonly_and_capture_time(self):
+        with fixture(24) as (root, now):
+            with reader(root.parent / "live_minutes.db") as db:
+                with self.assertRaises(sqlite3.OperationalError):
+                    db.execute("DELETE FROM bars")
+            before = screen({}, folder=root.parent, now=now)
+            with database(root.parent, "live_minutes.db") as db:
+                db.execute(
+                    "UPDATE bar_value_seen SET captured_at=? WHERE code=? AND ts LIKE '%11:30:00'",
+                    ("2026-06-12T11:31:00+08:00", CODES["AURX"]),
+                )
+            after = screen({}, folder=root.parent, now=now)
+            self.assertEqual(before["matched"], after["matched"] + 1)
+            self.assertEqual(before["unknown"] + 1, after["unknown"])
 
-    def test_gap_only_matters_when_reached(self):
-        self.assertIsNotNone(symbol(screen({"slot": 11}), "ELMR")["rvol"])
-        self.assertIsNone(symbol(screen({"slot": 12}), "ELMR")["rvol"])
-
-    def test_zero_baseline(self):
-        feed = [replace(b, volume=0) if b.day < 0 else b for b in sample()]
-        self.assertIn("zero_baseline", symbol(screen({}, feed), "AURX")["issues"])
-
-    def test_inclusive_cutoff(self):
-        r = screen({"min_change_pct": 3.89, "min_rvol": 1.81})
-        self.assertEqual(symbol(r, "AURX")["status"], "match")
-
-    def test_reject_malformed_input(self):
-        for args in [
-            {"slot": 0},
-            {"slot": 25},
-            {"slot": True},
-            {"min_rvol": float("nan")},
-            {"detail": 1},
-            {"min_rvol": -1},
-            {"other": 42},
-            [],
+    def test_daily_and_ma(self):
+        for field, op, value, count in [
+            ("daily_relative_volume", "gte", "5:90", 12),
+            ("above_min5_ma20", "eq", "true", 10),
         ]:
-            with self.subTest(args=args), self.assertRaises(ValueError):
+            condition = dict(field=field, op=op, value=screen_value(field, value))
+            self.assertEqual(
+                screen({"conditions": [condition]})["conditions"][0]["covered"], count
+            )
+
+    def test_page(self):
+        a = screen({"conditions": [], "limit": 3})
+        b = screen({"conditions": [], "offset": a["next_offset"]})
+        self.assertEqual(a["items"] + b["items"], screen({"conditions": []})["items"])
+
+    def test_reject(self):
+        for args in [
+            {"slot": True},
+            {"data_dir": "."},
+            {"market": "US"},
+            {"conditions": [{"field": "private", "op": "eq", "value": 1}]},
+        ]:
+            with self.assertRaises(ValueError):
                 screen(args)
 
-    def test_compact_and_detail_agree(self):
-        for slot in range(1, 25):
-            detailed = screen({"detail": True, "slot": slot})["rows"]
-            for row in detailed:
-                del row["evidence"]
-            self.assertEqual(detailed, screen({"slot": slot})["rows"])
-
-    def test_browser_export(self):
-        path = Path(__file__).resolve().parents[1] / "docs" / "replay.js"
-        frames = json.loads(path.read_text().split("=", 1)[1].strip().rstrip(";"))
-        self.assertEqual(
-            frames, [screen({"detail": True, "slot": s}) for s in range(1, 25)]
+    def test_snapshot(self):
+        data = {
+            "items": [{"close": 12, "is_final": True}, {"close": 13, "is_final": False}]
+        }
+        out = summarize_snapshot(
+            {"sections": {"minute_bars": {"data": data}, "account": {"id": 42}}}
         )
+        self.assertEqual(out["minute_bars"]["last_final_bar"]["close"], 12)
+        self.assertNotIn("account", out)
 
-    def test_http(self):
-        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-            worker = Thread(target=server.serve_forever, daemon=True)
-            worker.start()
-            base = f"http://127.0.0.1:{server.server_port}"
-            try:
-                with urlopen(base + "/tool", timeout=3) as res:
-                    self.assertEqual(json.load(res)["name"], "screen_stocks")
-                with urlopen(
-                    Request(base + "/screen", b'{"slot":5}'), timeout=3
-                ) as res:
-                    self.assertEqual(json.load(res), screen({"slot": 5}))
-                with self.assertRaises(HTTPError) as err:
-                    urlopen(Request(base + "/screen", b'{"slot":0}'), timeout=3)
-                self.assertEqual(err.exception.code, 400)
-            finally:
-                server.shutdown()
-                worker.join()
+    def test_static_export(self):
+        js = (Path(__file__).resolve().parents[1] / "docs" / "replay.js").read_text(
+            "utf8"
+        )
+        frames = json.loads(js.removeprefix("const frames=").strip().removesuffix(";"))
+        self.assertEqual(len(frames), 24)
+        for i, frame in enumerate(frames, 1):
+            self.assertEqual(frame, replay(i))
+            for v in frame["variants"].values():
+                for label, key in [
+                    ("match", "matched"),
+                    ("miss", "not_matched"),
+                    ("unknown", "unknown"),
+                ]:
+                    self.assertEqual(
+                        sum(r["status"] == label for r in v["rows"]), v["response"][key]
+                    )

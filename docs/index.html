@@ -27,19 +27,10 @@
 <label>
 <span class="label">Min. change</span>
 <select id="pct">
-<option value="-100">Any</option>
-<option value="0">0%</option>
-<option value="1" selected>+1%</option>
-<option value="2">+2%</option>
-<option value="3">+3%</option></select></label>
+<option value="1" selected>+1%</option><option value="3">+3%</option></select></label>
 <label>
-<span class="label">Min. relative volume</span>
-<select id="vol">
-<option value="0">Any</option>
-<option value="1">1.0×</option>
-<option value="1.3" selected>1.3×</option>
-<option value="1.5">1.5×</option>
-<option value="2">2.0×</option></select></label>
+<span class="label">Combine with RVOL ≥ 1.3×</span>
+<select id="vol"><option value="all">Both (AND)</option><option value="any">Either (OR)</option></select></label>
 </section>
 <div class="grid">
 <section class="box">
@@ -53,7 +44,7 @@
 <tr><th>Symbol</th><th>Close</th><th>Change</th><th>RVOL</th><th>Result</th></tr></thead>
 <tbody id="rows"></tbody></table></section>
 <section class="box pad" id="panel"></section></div>
-<footer>Simulated data only. Changes are measured from the prior close. Missing inputs are never treated as zero.</footer>
+<footer>Simulated data only. RVOL compares three completed 5-minute bars with the same window over five prior sessions. Missing inputs are never treated as zero.</footer>
 </main>
 <dialog id="dialog">
 <div class="row">

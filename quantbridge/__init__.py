@@ -1,1 +1,1 @@
-"""Read-only tools for exploring a simulated trading session."""
+"""Read-only CN market screening and snapshot summaries."""

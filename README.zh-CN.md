@@ -1,49 +1,36 @@
-# QuantBridge · 可解释的股票筛选与回放
+# QuantBridge
 
-[在线体验](https://zhczhcs.github.io/QuantBridge/) · [English](README.md) · [筛选代码](quantbridge/screen.py) · [自动化测试](tests/test_screen.py)
+[在线回放](https://zhczhcs.github.io/QuantBridge/) · [English](README.md) · [代码来源与本地接入](PORTING.md)
 
-如果让 AI 找出“截至上午 11:30，涨幅至少 1%、累计成交量达到过去五天同时段均量 1.3 倍的股票”，遇到行情缺失怎么办？
+这个仓库从个人投资研究平台中抽取了 A 股条件筛选和行情摘要模块。调用方传入结构化参数，Python 从 SQLite 只读查询数据，返回命中项、判断依据、数据时间和覆盖情况。网页和命令行默认使用合成行情。
 
-QuantBridge 将结果分为**命中、未命中、无法判断**。每个标的都能展开查看计算依据。页面中的 12 个代码、价格和成交量全部由程序生成，筛选阈值仅供演示。
+[![查看盘中筛选回放](docs/preview.png)](https://zhczhcs.github.io/QuantBridge/)
 
-[![QuantBridge 行情回放和筛选依据](docs/preview.png)](https://zhczhcs.github.io/QuantBridge/)
+## 缺一根 K 线会怎样？
 
-## 试着复现三种缺数情况
+在回放中选 11:30，条件设为涨幅至少 1%、最近 15 分钟成交量至少为过去五个交易日同时段均值的 1.3 倍。
 
-| 选择标的 | 拖动时间 | 观察结果 |
-| --- | --- | --- |
-| ELMR | 10:25 → 10:30 → 10:35 | 中途少了一根 K 线。最新价格恢复后，当天累计成交量仍有缺口。 |
-| JUNO | 11:30 | 当天数据齐全，历史对照窗口缺一根。展开明细可以找到缺数的历史交易日。 |
-| LUMA | 11:15 → 11:30 | 报价停止更新，系统不会拿旧价格代替当前价格。 |
+- **JUNO** 涨了 3.92%，但历史对比窗口缺一根 K 线。要求两项都满足时，结果为未知。切换到任一满足，涨幅已经足够，结果变为命中。
+- **AURX** 最近三根五分钟线合计 110,700 股，过去五个交易日相同窗口平均 68,640 股。接口以百分数返回约 161.28%，网页显示约 1.61 倍。
 
-默认时点的筛选结果为 3 个命中、6 个未命中、3 个无法判断。点击 **View tool call** 可查看当前筛选参数和返回给 AI 的精简 JSON。
-
-## 数据怎么处理
-
-1. [模拟行情源](quantbridge/feed.py) 分别用股和手提供成交量，演示约定每手 100 股。
-2. [筛选引擎](quantbridge/screen.py) 按所选时点截断当日数据，计算相对昨收涨跌幅，以及当日累计成交量与过去五个交易日同时段均量之比。
-3. 两个指标保留两位小数，达到阈值即命中。数据不足时优先返回 `unknown` 和具体原因，不用零填补缺口。
-4. [本地接口](quantbridge/__main__.py) 通过 `GET /tool` 提供工具定义，宿主程序将模型生成的参数发给 `POST /screen`。设置 `detail: true` 可查看原始单位、换算后的股数和历史对照值。
+点击 **View tool call** 可查看查询参数和原筛选引擎的精简响应。网页展示 24 个时间点、两档涨幅和两种组合方式，共 96 组预计算结果。全部名称和行情均为合成，数字编码可能与真实证券重合。
 
 ## 本地运行
 
-只需 Python 3.11 或更高版本，无需第三方库和 API 密钥。
+在仓库根目录使用 Python 3.11 或 3.12，无需安装第三方包。
 
 ```bash
-git clone https://github.com/zhczhcs/QuantBridge.git
-cd QuantBridge
-python -m quantbridge serve
-```
-
-打开 [本地页面](http://127.0.0.1:8765/)。只体验界面也可以直接双击本地的 `docs/index.html`。网页使用 Python 导出的 24 个时点快照，在浏览器内完成筛选，无需连接服务器。
-
-```bash
-python -m quantbridge tool
 python -m quantbridge screen
-python -m quantbridge export
+python -m quantbridge screen --where change_pct gte 1 --where intraday_relative_volume gte 5:130
+python -m quantbridge screen --where above_min5_ma20 eq true
+python -m quantbridge serve
 python -m unittest discover -s tests -v
 ```
 
-依次查看工具定义、运行默认筛选、重新生成回放数据和运行测试。
+启动后访问 http://127.0.0.1:8765/ 。`GET /tool` 查看参数定义，`POST /screen` 仅使用临时合成库。命令行可通过 [本地接入说明](PORTING.md#local-inputs) 读取符合表结构的自有快照。日历仅覆盖 2026 年。
 
-本仓库只展示数据处理与工具接口。没有接入模型、真实账户、券商或实盘数据，不包含私人策略及收益记录。
+## 公开范围
+
+- 从原项目抽取了行情读取、手股换算、相对成交量、VWAP 和五分钟 MA20 判断、条件组合、排序分页、行情摘要和参数解析。
+- 公开版新增了合成数据、临时建库、命令行封装、本地 HTTP 接口和网页回放。网页直接读取 Python 的计算结果。
+- 未公开真实行情库、持仓、交易流水、私有策略、服务配置和密钥。仓库不连接行情供应商、模型或交易账户。

@@ -50,7 +50,7 @@ def sample():
             for slot in range(1, SLOTS + 1):
                 if symbol == "ELMR" and day == 0 and slot == 12:
                     continue  # interrupted feed
-                if symbol == "JUNO" and day == -2 and slot == 6:
+                if symbol == "JUNO" and day == -2 and slot == 23:
                     continue  # incomplete historical baseline
                 if symbol == "LUMA" and day == 0 and slot > 21:
                     continue  # stale quote

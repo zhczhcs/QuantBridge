@@ -5,16 +5,9 @@ const names = {
     miss: 'Miss',
     unknown: 'Unknown'
 };
-const reasons = {
-    missing_current_bar: 'The current bar is missing.',
-    gap_in_session: 'A gap in this session prevents a complete volume total.',
-    incomplete_history: 'One of the five prior sessions has a gap in this window.',
-    zero_baseline: 'The comparison volume is zero.',
-    missing_previous_close: 'Prior close unavailable.'
-};
 const fmt = n => n == null ? '—' : n.toLocaleString('en-US');
 const percent = n => n == null ? '—' : (n > 0 ? '+' : '') + n.toFixed(2) + '%';
-const multiple = n => n == null ? '—' : n.toFixed(2) + '×';
+const multiple = n => n == null ? '—' : n.toFixed(4) + '×';
 const badge = s => '<span class="badge ' + s + '">' + names[s] + '</span>';
 let tab = 'all',
     chosen = 'AURX',
@@ -58,38 +51,12 @@ function chart(e) {
 }
 
 function render() {
-    const f = frames[+$('slot').value - 1],
-        filters = {
-            ...f.filters,
-            min_change_pct: +$('pct').value,
-            min_rvol: +$('vol').value,
-            detail: false
-        };
-    const counts = {
-        match: 0,
-        miss: 0,
-        unknown: 0
-    };
-    const rows = f.rows.map(r => {
-        const status = r.issues.length ? 'unknown' : r.change_pct >= filters.min_change_pct && r.rvol >= filters.min_rvol ? 'match' : 'miss';
-        counts[status]++;
-        return {
-            ...r,
-            status
-        };
-    });
-    result = {
-        dataset: f.dataset,
-        as_of: f.as_of,
-        filters,
-        counts,
-        rows: rows.map(({
-            evidence,
-            ...rest
-        }) => rest)
-    };
+    const f = frames[+$('slot').value - 1];
+    result = f.variants[$('vol').value + '-' + $('pct').value];
+    const {rows, response} = result;
+    const counts = {match: response.matched, miss: response.not_matched, unknown: response.unknown};
     $('asof').textContent = f.as_of;
-    $('coverage').textContent = (rows.length - counts.unknown) + ' / ' + rows.length + ' complete';
+    $('coverage').textContent = (rows.length - counts.unknown) + ' / ' + rows.length + ' decided';
     $('tabs').innerHTML = Object.entries(names).map(([s, label]) => '<button data-tab="' + s + '" class="' + (s === tab ? 'active' : '') + '">' + label + ' ' + (counts[s] ?? rows.length) + '</button>').join('');
     const visible = rows.filter(r => tab === 'all' || tab === r.status);
     $('rows').innerHTML = visible.map(r => '<tr data-id="' + r.symbol + '" class="' + (chosen === r.symbol ? 'selected' : '') + '"><td><button>' + r.symbol + '</button></td><td>' + (r.evidence.close?.toFixed(2) ?? '—') + '</td><td class="' + (r.change_pct < 0 ? 'neg' : 'pos') + '">' + percent(r.change_pct) + '</td><td>' + multiple(r.rvol) + '</td><td>' + badge(r.status) + '</td></tr>').join('');
@@ -104,13 +71,13 @@ function render() {
         render();
         return
     }
-    let note = r.issues.length ? r.issues.map(i => reasons[i]).join(' ') :
-        'Price change ' + percent(r.change_pct) + (r.change_pct >= filters.min_change_pct ? ' meets' : ' falls below') + ' the ' + (filters.min_change_pct === -100 ? 'unrestricted' : percent(filters.min_change_pct)) + ' threshold. Relative volume ' + multiple(r.rvol) + (r.rvol >= filters.min_rvol ? ' meets' : ' falls below') + ' the ' + multiple(filters.min_rvol) + ' threshold.';
+    const labels = ['Change ≥ +' + $('pct').value + '%', '15m volume ≥ 1.30×'];
+    const note = r.checks.map((v,i) => labels[i] + ': ' + (v == null ? 'missing inputs' : v ? 'pass' : 'fail')).join(' · ');
     $('panel').innerHTML = '<div class="row"><h2 id="symbol">' + r.symbol + '</h2>' + badge(r.status) + '</div><div><span id="price">' + (e.close?.toFixed(2) ?? '—') + '</span><strong class="' + (r.change_pct < 0 ? 'neg' : 'pos') + '">' + percent(r.change_pct) + '</strong></div>' + chart(e) + '<section id="evidence"><h2>Why this result?</h2><div class="stats">' + [
-        ['Shares today', fmt(e.shares)],
+        ['15m shares', fmt(e.shares)],
         ['5-day mean', fmt(e.mean_shares)],
         ['Relative volume', multiple(r.rvol)]
-    ].map(([k, v]) => '<div><span class="label">' + k + '</span><strong>' + v + '</strong></div>').join('') + '</div><div class="note">' + note + '</div><details><summary>Source bars &amp; same-time totals</summary><pre>' + JSON.stringify(e, null, 2) + '</pre></details></section>';
+    ].map(([k, v]) => '<div><span class="label">' + k + '</span><strong>' + v + '</strong></div>').join('') + '</div><div class="note">' + note + '</div><details><summary>Source bars &amp; window data</summary><pre>' + JSON.stringify(e, null, 2) + '</pre></details></section>';
 }
 $('rows').onclick = e => {
     const tr = e.target.closest('tr');
@@ -131,7 +98,7 @@ $('reset').onclick = () => {
     chosen = 'AURX';
     $('slot').value = 24;
     $('pct').value = 1;
-    $('vol').value = 1.3;
+    $('vol').value = 'all';
     render()
 };
 $('inspect').onclick = () => {
@@ -139,7 +106,7 @@ $('inspect').onclick = () => {
         name: 'screen_stocks',
         arguments: result.filters
     }, null, 2);
-    $('response').textContent = JSON.stringify(result, null, 2);
+    $('response').textContent = JSON.stringify(result.response, null, 2);
     $('dialog').showModal()
 };
 $('close').onclick = () => $('dialog').close();
