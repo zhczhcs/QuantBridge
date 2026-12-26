@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QuantBridge · Market replay</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+<nav><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="9" fill="#695bf1"/><path d="M6 24V13M28 24V10M6 19Q17 23 28 12M17 24V19" fill="none" stroke="white" stroke-width="2.6" stroke-linecap="round"/><circle cx="17" cy="10" r="3" fill="#76ebcb"/></svg>
+<strong>QuantBridge</strong>
+<span>Research tools</span><a href="https://github.com/zhczhcs/QuantBridge">GitHub ↗</a></nav></header>
+<main>
+<div class="row intro">
+<div>
+<h1>Market replay</h1>
+<p>12 synthetic symbols · 5-minute bars · 5 prior sessions</p></div>
+<div class="tools">
+<button id="reset">Reset</button>
+<button id="inspect" class="primary">View tool call ↗</button></div></div>
+<section class="controls box">
+<label class="slider">
+<span class="row">
+<span class="label">Session time</span><time id="asof"></time></span>
+<input type="range" min="1" max="24" value="24" id="slot"></label>
+<label>
+<span class="label">Min. change</span>
+<select id="pct">
+<option value="-100">Any</option>
+<option value="0">0%</option>
+<option value="1" selected>+1%</option>
+<option value="2">+2%</option>
+<option value="3">+3%</option></select></label>
+<label>
+<span class="label">Min. relative volume</span>
+<select id="vol">
+<option value="0">Any</option>
+<option value="1">1.0×</option>
+<option value="1.3" selected>1.3×</option>
+<option value="1.5">1.5×</option>
+<option value="2">2.0×</option></select></label>
+</section>
+<div class="grid">
+<section class="box">
+<div class="pad">
+<div class="row">
+<h2>Screen results</h2>
+<span class="label" id="coverage"></span></div>
+<div class="tabs" id="tabs"></div></div>
+<table>
+<thead>
+<tr><th>Symbol</th><th>Close</th><th>Change</th><th>RVOL</th><th>Result</th></tr></thead>
+<tbody id="rows"></tbody></table></section>
+<section class="box pad" id="panel"></section></div>
+<footer>Simulated data only. Changes are measured from the prior close. Missing inputs are never treated as zero.</footer>
+</main>
+<dialog id="dialog">
+<div class="row">
+<h2>Tool call</h2>
+<button id="close">Close</button></div>
+<p>Replay of the Python tool contract. No model or API key required.</p><pre id="call"></pre>
+<h2>Compact response</h2><pre id="response"></pre></dialog>
+<script src="replay.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

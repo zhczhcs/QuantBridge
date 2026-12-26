@@ -1,0 +1,83 @@
+"""python -m quantbridge [screen|serve|export|tool]"""
+
+import argparse
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from .screen import TOOL, screen
+from .feed import SLOTS
+
+DOCS = Path(__file__).resolve().parent.parent / "docs"
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send(self, data, code=200, mime="application/json"):
+        payload = (
+            data
+            if isinstance(data, bytes)
+            else json.dumps(data, allow_nan=False).encode()
+        )
+        self.send_response(code)
+        self.send_header("Content-Type", mime + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def do_GET(self):
+        files = {
+            "/style.css": ("style.css", "text/css"),
+            "/app.js": ("app.js", "text/javascript"),
+            "/": ("index.html", "text/html"),
+            "/replay.js": ("replay.js", "text/javascript"),
+        }
+        if self.path == "/tool":
+            self.send(TOOL)
+        elif self.path in files:
+            name, mime = files[self.path]
+            self.send((DOCS / name).read_bytes(), mime=mime)
+        else:
+            self.send({"error": "Not found"}, 404)
+
+    def do_POST(self):
+        if self.path != "/screen":
+            return self.send({"error": "Not found"}, 404)
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if not 0 < length <= 4096:
+                raise ValueError("Expected 1 to 4096 bytes")
+            result = screen(json.loads(self.rfile.read(length)))
+        except ValueError as exc:
+            return self.send({"error": str(exc)}, 400)
+        self.send(result)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "action",
+        choices=["screen", "serve", "export", "tool"],
+        default="screen",
+        nargs="?",
+    )
+    parser.add_argument("--params", default="{}", help="JSON tool arguments")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    if args.action == "serve":
+        with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+            print(f"Open http://127.0.0.1:{server.server_port}", flush=True)
+            server.serve_forever()
+    elif args.action == "export":
+        frames = [screen({"slot": i, "detail": True}) for i in range(1, SLOTS + 1)]
+        output = json.dumps(frames, separators=(",", ":"), allow_nan=False)
+        (DOCS / "replay.js").write_bytes(("const frames=" + output + ";\n").encode())
+    elif args.action == "tool":
+        print(json.dumps(TOOL, indent=2))
+    else:
+        try:
+            print(json.dumps(screen(json.loads(args.params)), indent=2))
+        except ValueError as exc:
+            parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()
